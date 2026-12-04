@@ -3,6 +3,7 @@ import CryptoKit
 import SwiftData
 import LocalAuthentication
 import Security
+private import CSSHTestCrypto
 @testable import SSHApp
 
 /// Regression tests for the iCloud Keychain credential storage work:
@@ -1155,7 +1156,7 @@ final class KeychainCredentialTests: XCTestCase {
         )
     }
 
-    func testPublicKeyAuthenticationUsesCallbackSignerForBothKeyTypes() throws {
+    func testPublicKeyAuthenticationUsesCallbackSigner() throws {
         let sessionSource = try readSourceFile("SSHApp/SSH/SSHSession.swift")
         let keySource = try readSourceFile("SSHApp/SSH/SSHKey.swift")
         let transportSource = try readSourceFile("SSHApp/SSH/SSH2Transport.swift")
@@ -1202,6 +1203,166 @@ final class KeychainCredentialTests: XCTestCase {
         )
 
         XCTAssertTrue(privateKey.publicKey.isValidSignature(signature, for: payload))
+    }
+
+    func testCompositeKeyIsFirstAndSelectedForGeneration() {
+        XCTAssertEqual(SSHKey.KeyType.allCases.first, .mldsa44Ed25519)
+        XCTAssertEqual(SSHKeyGenerator.defaultKeyType, .mldsa44Ed25519)
+        XCTAssertTrue(SSHKeyGenerator.isAvailable(.mldsa44Ed25519))
+    }
+
+    @MainActor
+    func testCompositeKeychainRoundTripAndBothSSHSignatures() throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = KeyStore(ubiquitous: .default, keysKey: suite, localDefaults: defaults)
+        let key = try store.generateKey(name: "pq-test", keyType: .mldsa44Ed25519)
+        defer { try? store.deleteKey(key) }
+
+        store.loadKeys()
+        let saved = try XCTUnwrap(store.key(withId: key.id))
+        XCTAssertEqual(saved.keyType, .mldsa44Ed25519)
+        XCTAssertTrue(saved.publicKey.hasPrefix("ssh-mldsa44-ed25519 "))
+        let blob = try SSHKeyGenerator.publicKeyBlob(fromOpenSSHPublicKey: saved.publicKey)
+        var offset = 0
+        XCTAssertEqual(try readSSHString(blob, offset: &offset), Data("ssh-mldsa44-ed25519".utf8))
+        let publicBytes = try readSSHString(blob, offset: &offset)
+        XCTAssertEqual(publicBytes.count, 1312 + 32)
+        XCTAssertEqual(offset, blob.count)
+
+        let seeds = try store.getPrivateKey(for: saved)
+        XCTAssertEqual(seeds.count, 64)
+        let challenge = Data("userauth test challenge".utf8)
+        let signature = try SSHKeyGenerator.signSSHPayload(keyType: saved.keyType, privateKeyData: seeds, payload: challenge)
+        XCTAssertEqual(signature.count, 2420 + 64)
+        let edKey = try Curve25519.Signing.PublicKey(rawRepresentation: publicBytes.suffix(32))
+        var signedMessage = Data("CompositeAlgorithmSignatures2025COMPSIG-MLDSA44-Ed25519-SHA512\0".utf8)
+        signedMessage.append(contentsOf: SHA512.hash(data: challenge))
+        XCTAssertTrue(edKey.isValidSignature(signature.suffix(64), for: signedMessage))
+        let mlKey = Array(publicBytes.prefix(1312))
+        var mlSignature = Array(signature.prefix(2420))
+        let message = Array(signedMessage)
+        XCTAssertTrue(verifyMLDSA44Component(mlKey, mlKey.count, message, message.count, mlSignature, mlSignature.count))
+        mlSignature[0] ^= 1
+        XCTAssertFalse(verifyMLDSA44Component(mlKey, mlKey.count, message, message.count, mlSignature, mlSignature.count))
+        XCTAssertThrowsError(try SSHKeyGenerator.signSSHPayload(keyType: saved.keyType,
+                                                                privateKeyData: seeds.dropLast(), payload: challenge))
+    }
+
+    private struct CompositeReferenceVector: Decodable {
+        let m: Data
+        let pk: Data
+        let sk: Data
+        let s: Data
+    }
+
+    /// Checks the signer against a key pair and signature it did not produce:
+    /// the id-MLDSA44-Ed25519-SHA512 vector published with
+    /// draft-ietf-lamps-pq-composite-sigs, whose construction
+    /// ssh-mldsa44-ed25519 uses with an empty context.
+    func testCompositeSigningAgreesWithPublishedReferenceVector() throws {
+        let fixture = try readSourceFile("SSHAppTests/Fixtures/MLDSA44Ed25519ReferenceVector.json")
+        let vector = try JSONDecoder().decode(CompositeReferenceVector.self, from: Data(fixture.utf8))
+
+        XCTAssertTrue(isValidCompositeSignature(vector.s, publicKey: vector.pk, payload: vector.m),
+                      "The reference signature must verify under the message layout this app signs")
+
+        let signature = try SSHKeyGenerator.signSSHPayload(keyType: .mldsa44Ed25519,
+                                                           privateKeyData: vector.sk, payload: vector.m)
+        XCTAssertTrue(isValidCompositeSignature(signature, publicKey: vector.pk, payload: vector.m),
+                      "Signing with the reference seeds must verify under the reference public key")
+        XCTAssertFalse(isValidCompositeSignature(signature, publicKey: vector.pk, payload: vector.m + [0]))
+    }
+
+    private func isValidCompositeSignature(_ signature: Data, publicKey: Data, payload: Data) -> Bool {
+        guard signature.count == 2420 + 64, publicKey.count == 1312 + 32,
+              let edKey = try? Curve25519.Signing.PublicKey(rawRepresentation: publicKey.suffix(32)) else {
+            return false
+        }
+        var signedMessage = Data("CompositeAlgorithmSignatures2025COMPSIG-MLDSA44-Ed25519-SHA512\0".utf8)
+        signedMessage.append(contentsOf: SHA512.hash(data: payload))
+        let mlKey = Array(publicKey.prefix(1312))
+        let mlSignature = Array(signature.prefix(2420))
+        let message = Array(signedMessage)
+        return edKey.isValidSignature(signature.suffix(64), for: signedMessage)
+            && verifyMLDSA44Component(mlKey, mlKey.count, message, message.count, mlSignature, mlSignature.count)
+    }
+
+    /// The key types v0.1.7 can decode. It reads the original ubiquitous value
+    /// as one array, so a single entry outside this set loses the whole list.
+    private struct ReleasedV017SSHKey: Decodable {
+        enum KeyType: String, Decodable {
+            case ed25519
+            case secureEnclaveECDSA
+        }
+
+        let id: UUID
+        let keyType: KeyType
+    }
+
+    @MainActor
+    func testCompositeKeyMetadataStaysOutOfValueOlderBuildsDecode() throws {
+        let store = NSUbiquitousKeyValueStore.default
+        let testKey = "dev.sshapp.sshapp.tests.sshKeys.\(UUID().uuidString)"
+        let compositeValueKey = SSHKeyMetadataStorage.syncedKeysKey(for: .mldsa44Ed25519, baseKey: testKey)
+        let (localDefaults, suiteName) = try isolatedDefaults()
+        ConnectionsAndSettingsICloudSyncSettings.setEnabled(true, defaults: localDefaults)
+        CredentialICloudSyncSettings.setConfiguredEnabled(true, defaults: localDefaults)
+        defer {
+            store.removeObject(forKey: testKey)
+            store.removeObject(forKey: compositeValueKey)
+            store.synchronize()
+            localDefaults.removePersistentDomain(forName: suiteName)
+        }
+
+        let keyStore = KeyStore(ubiquitous: store, keysKey: testKey, localDefaults: localDefaults)
+        let classical = try keyStore.generateKey(name: "classical", keyType: .ed25519)
+        defer { try? KeychainService.deletePrivateKey(forKeyId: classical.id) }
+        let composite = try keyStore.generateKey(name: "composite", keyType: .mldsa44Ed25519)
+        defer { try? KeychainService.deletePrivateKey(forKeyId: composite.id) }
+
+        let valueOlderBuildsRead = try XCTUnwrap(store.data(forKey: testKey))
+        let keysOlderBuildsSee = try JSONDecoder().decode([ReleasedV017SSHKey].self, from: valueOlderBuildsRead)
+        XCTAssertEqual(keysOlderBuildsSee.map(\.id), [classical.id])
+
+        // An older build rewrites only the value it knows; the composite key must survive that.
+        let addedByOlderBuild = SSHKey(
+            id: UUID(),
+            name: "added-by-older-build",
+            publicKey: "ssh-ed25519 AAAA added-by-older-build",
+            fingerprint: "SHA256:added-by-older-build",
+            createdAt: Date(),
+            keyType: .ed25519
+        )
+        store.set(try JSONEncoder().encode([classical, addedByOlderBuild]), forKey: testKey)
+
+        let reloaded = KeyStore(ubiquitous: store, keysKey: testKey, localDefaults: localDefaults)
+        XCTAssertEqual(Set(reloaded.keys.map(\.id)), [classical.id, composite.id, addedByOlderBuild.id])
+        XCTAssertEqual(
+            SSHKeyMetadataStorage.keyType(
+                for: composite.id,
+                ubiquitous: store,
+                localDefaults: localDefaults,
+                syncedKeysKey: testKey,
+                localKeysKey: "\(testKey).local"
+            ),
+            .mldsa44Ed25519
+        )
+
+        reloaded.deleteSyncedCredentialMetadata()
+        XCTAssertTrue(KeyStore(ubiquitous: store, keysKey: testKey, localDefaults: localDefaults).keys.isEmpty)
+    }
+
+    func testSyncedKeyMetadataKeysAreDistinctAndFitUbiquitousStoreLimit() {
+        XCTAssertEqual(SSHKeyMetadataStorage.syncedKeysKey(for: .ed25519),
+                       SSHKeyMetadataStorage.canonicalSyncedKeysKey,
+                       "Ed25519 metadata must stay under the key released builds read")
+        let valueKeys = SSHKeyMetadataStorage.syncedKeyTypes.map { SSHKeyMetadataStorage.syncedKeysKey(for: $0) }
+        XCTAssertEqual(Set(valueKeys).count, valueKeys.count)
+        for valueKey in valueKeys {
+            XCTAssertLessThanOrEqual(valueKey.utf8.count, 64, "\(valueKey) exceeds the iCloud key-value key limit")
+        }
     }
 
     private let privateKeyKeychainService = "dev.sshapp.sshapp.keys"

@@ -252,7 +252,9 @@ build_libssh2 arm64 iphonesimulator-arm64 iphonesimulator
 echo "--- Creating xcframeworks ---"
 xcodebuild -create-xcframework \
     -library "$BUILD_DIR/openssl-iphoneos-arm64/lib/libcrypto.a" \
+    -headers "$BUILD_DIR/openssl-iphoneos-arm64/include" \
     -library "$BUILD_DIR/openssl-iphonesimulator-arm64/lib/libcrypto.a" \
+    -headers "$BUILD_DIR/openssl-iphonesimulator-arm64/include" \
     -output "$FRAMEWORKS_DIR/libcrypto.xcframework"
 xcodebuild -create-xcframework \
     -library "$BUILD_DIR/openssl-iphoneos-arm64/lib/libssl.a" \

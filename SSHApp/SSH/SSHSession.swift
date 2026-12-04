@@ -557,9 +557,7 @@ final class SSHSession {
                     let privateKeyData = try keyStore.getPrivateKey(for: key)
                     let keyType = key.keyType
                     let publicKeyBlob = try SSHKeyGenerator.publicKeyBlob(fromOpenSSHPublicKey: key.publicKey)
-                    // Both key types authenticate through libssh2's callback
-                    // signer — no private-key PEM is ever materialised. Secure
-                    // Enclave signs in-enclave; Ed25519 signs with CryptoKit.
+                    // Give libssh2 the public blob and sign its challenge through the selected key's callback.
                     try await transport.authPublicKey(username: resolvedUsername, publicKeyBlob: publicKeyBlob) { payload in
                         try SSHKeyGenerator.signSSHPayload(
                             keyType: keyType,

@@ -11,20 +11,22 @@ struct SSHKey: Identifiable, Codable {
     let createdAt: Date
     let keyType: KeyType
 
-    enum KeyType: String, Codable {
-        case ed25519 = "ed25519"
+    enum KeyType: String, Codable, CaseIterable {
+        case mldsa44Ed25519 = "ssh-mldsa44-ed25519"
         case secureEnclaveECDSA = "secureEnclaveECDSA"
+        case ed25519 = "ed25519"
 
         var displayName: String {
             switch self {
             case .ed25519: return "Ed25519"
+            case .mldsa44Ed25519: return "ML-DSA-44 + Ed25519"
             case .secureEnclaveECDSA: return "Secure Enclave ECDSA"
             }
         }
 
         var canSyncWithICloud: Bool {
             switch self {
-            case .ed25519:
+            case .ed25519, .mldsa44Ed25519:
                 return true
             case .secureEnclaveECDSA:
                 return false
@@ -58,6 +60,8 @@ enum SSHKeyGenerationError: LocalizedError {
     case secureEnclaveUnavailable
     case invalidPublicKey
     case invalidSignature
+    case compositeKeyGenerationFailed
+    case compositeSigningFailed
 
     var errorDescription: String? {
         switch self {
@@ -67,19 +71,21 @@ enum SSHKeyGenerationError: LocalizedError {
             return "Invalid SSH public key data."
         case .invalidSignature:
             return "Invalid ECDSA signature data."
+        case .compositeKeyGenerationFailed:
+            return "Could not generate the ML-DSA-44 key."
+        case .compositeSigningFailed:
+            return "Could not sign with the ML-DSA-44 + Ed25519 SSH key."
         }
     }
 }
 
 /// Service for generating and managing SSH keys
 enum SSHKeyGenerator {
-    static var defaultKeyType: SSHKey.KeyType {
-        SecureEnclave.isAvailable ? .secureEnclaveECDSA : .ed25519
-    }
+    static let defaultKeyType = SSHKey.KeyType.mldsa44Ed25519
 
     static func isAvailable(_ keyType: SSHKey.KeyType) -> Bool {
         switch keyType {
-        case .ed25519:
+        case .ed25519, .mldsa44Ed25519:
             return true
         case .secureEnclaveECDSA:
             return SecureEnclave.isAvailable
@@ -88,27 +94,26 @@ enum SSHKeyGenerator {
 
     /// Generate a new Ed25519 SSH key pair
     static func generateEd25519Key(name: String) throws -> (sshKey: SSHKey, privateKeyData: Data) {
-        // Generate Ed25519 key pair using CryptoKit
         let privateKey = Curve25519.Signing.PrivateKey()
-        let publicKey = privateKey.publicKey
-
-        // Convert to OpenSSH format
-        let publicKeyBlob = makeEd25519PublicKeyBlob(publicKey: publicKey.rawRepresentation)
-        let publicKeyOpenSSH = formatOpenSSHPublicKey(keyType: "ssh-ed25519", publicKeyBlob: publicKeyBlob, name: name)
-
-        // Calculate fingerprint (SHA256 of the public key)
-        let fingerprint = calculateFingerprint(publicKeyBlob: publicKeyBlob)
-
-        let sshKey = SSHKey(
-            id: UUID(),
-            name: name,
-            publicKey: publicKeyOpenSSH,
-            fingerprint: fingerprint,
-            createdAt: Date(),
-            keyType: .ed25519
-        )
+        let sshKey = softwarePublicKey(name: name, type: .ed25519, algorithm: "ssh-ed25519",
+                                       publicBytes: privateKey.publicKey.rawRepresentation)
 
         return (sshKey, privateKey.rawRepresentation)
+    }
+
+    static func generateMLDSA44Ed25519Key(name: String) throws -> (sshKey: SSHKey, privateKeyData: Data) {
+        var seeds = Data(count: Int(SSHAPP_MLDSA44_SEED_BYTES))
+        var publicBytes = [UInt8](repeating: 0, count: Int(SSHAPP_MLDSA44_PUBLIC_BYTES))
+        let generated = seeds.withUnsafeMutableBytes { seed in
+            sshapp_mldsa44_generate(seed.bindMemory(to: UInt8.self).baseAddress, &publicBytes)
+        }
+        guard generated else { throw SSHKeyGenerationError.compositeKeyGenerationFailed }
+        let edKey = Curve25519.Signing.PrivateKey()
+        seeds.append(edKey.rawRepresentation)
+        let type = SSHKey.KeyType.mldsa44Ed25519
+        let sshKey = softwarePublicKey(name: name, type: type, algorithm: type.rawValue,
+                                       publicBytes: Data(publicBytes) + edKey.publicKey.rawRepresentation)
+        return (sshKey, seeds)
     }
 
     /// Generate a device-local Secure Enclave P-256 ECDSA key pair.
@@ -149,16 +154,37 @@ enum SSHKeyGenerator {
     /// Produce the inner SSH signature blob for a public-key auth challenge,
     /// dispatched by key type. libssh2 wraps the returned bytes as
     /// `string(algorithm) || string(signature)`, so this returns only the
-    /// algorithm-specific inner signature. Neither path materialises the key as
-    /// an OpenSSH PEM — Ed25519 signs with CryptoKit, Secure Enclave signs
-    /// in-enclave — so no decoded private-key file ever exists in memory.
+    /// algorithm-specific inner signature.
     static func signSSHPayload(keyType: SSHKey.KeyType, privateKeyData: Data, payload: Data) throws -> Data {
         switch keyType {
         case .ed25519:
             return try signEd25519Payload(privateKeyData: privateKeyData, payload: payload)
+        case .mldsa44Ed25519:
+            return try signMLDSA44Ed25519(privateKeyData: privateKeyData, payload: payload)
         case .secureEnclaveECDSA:
             return try signSecureEnclaveECDSAPayload(privateKeyData: privateKeyData, payload: payload)
         }
+    }
+
+    private static func signMLDSA44Ed25519(privateKeyData: Data, payload: Data) throws -> Data {
+        let edSeedSize = 32
+        guard privateKeyData.count == Int(SSHAPP_MLDSA44_SEED_BYTES) + edSeedSize else {
+            throw SSHKeyGenerationError.compositeSigningFailed
+        }
+        // OpenSSH 10.6's composite signs the same domain-separated message with both keys.
+        // The zero byte encodes an empty application context. ML-DSA also takes the label as its FIPS 204 context.
+        let label = "COMPSIG-MLDSA44-Ed25519-SHA512"
+        var message = Array(("CompositeAlgorithmSignatures2025" + label).utf8)
+        message.append(0)
+        message.append(contentsOf: SHA512.hash(data: payload))
+        var signature = [UInt8](repeating: 0, count: Int(SSHAPP_MLDSA44_SIGNATURE_BYTES))
+        let signed = privateKeyData.withUnsafeBytes { seeds in
+            sshapp_mldsa44_sign(seeds.bindMemory(to: UInt8.self).baseAddress, label,
+                                message, message.count, &signature)
+        }
+        guard signed else { throw SSHKeyGenerationError.compositeSigningFailed }
+        let edKey = try Curve25519.Signing.PrivateKey(rawRepresentation: privateKeyData.suffix(edSeedSize))
+        return try Data(signature) + edKey.signature(for: Data(message))
     }
 
     /// Sign an auth challenge with a raw Ed25519 private key. Ed25519 signs the
@@ -234,11 +260,14 @@ enum SSHKeyGenerator {
         appendSSHString(&data, encoded)
     }
 
-    private static func makeEd25519PublicKeyBlob(publicKey: Data) -> Data {
-        var keyData = Data()
-        appendSSHString(&keyData, Data("ssh-ed25519".utf8))
-        appendSSHString(&keyData, publicKey)
-        return keyData
+    private static func softwarePublicKey(name: String, type: SSHKey.KeyType,
+                                          algorithm: String, publicBytes: Data) -> SSHKey {
+        var blob = Data()
+        appendSSHString(&blob, Data(algorithm.utf8))
+        appendSSHString(&blob, publicBytes)
+        return SSHKey(id: UUID(), name: name,
+                      publicKey: formatOpenSSHPublicKey(keyType: algorithm, publicKeyBlob: blob, name: name),
+                      fingerprint: calculateFingerprint(publicKeyBlob: blob), createdAt: Date(), keyType: type)
     }
 
     private static func formatOpenSSHPublicKey(keyType: String, publicKeyBlob: Data, name: String) -> String {

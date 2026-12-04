@@ -1222,7 +1222,6 @@ struct GenerateKeySheet: View {
     @State private var generatedKey: SSHKey?
     @State private var errorMessage: String?
 
-    private let keyTypes: [SSHKey.KeyType] = [.secureEnclaveECDSA, .ed25519]
     private var palette: AppPalette { TerminalRuntime.shared.appPalette }
 
     init(keyStore: KeyStore, onGenerated: @escaping (SSHKey) -> Void = { _ in }) {
@@ -1260,18 +1259,18 @@ struct GenerateKeySheet: View {
                         }
 
                         Section("Public Key") {
-                            Text(generatedKey.publicKey)
-                                .font(.system(.caption, design: .monospaced))
-                                .textSelection(.enabled)
-                        }
-
-                        Section {
                             Button("Copy Public Key") {
                                 GeneratedSSHKeyCopyAction.copyPublicKey(generatedKey.publicKey) {
                                     dismiss()
                                 }
                             }
 
+                            Text(generatedKey.publicKey)
+                                .font(.system(.caption, design: .monospaced))
+                                .textSelection(.enabled)
+                        }
+
+                        Section {
                             Button("Done") {
                                 dismiss()
                             }
@@ -1286,12 +1285,13 @@ struct GenerateKeySheet: View {
 
                         Section {
                             Picker("Type", selection: $selectedKeyType) {
-                                ForEach(keyTypes, id: \.rawValue) { keyType in
+                                ForEach(SSHKey.KeyType.allCases, id: \.rawValue) { keyType in
                                     Text(keyType.displayName)
                                         .tag(keyType)
                                         .disabled(!SSHKeyGenerator.isAvailable(keyType))
                                 }
                             }
+                            .accessibilityIdentifier("ssh-key-generation-type")
                         } header: {
                             Text("Key Type")
                         } footer: {
@@ -1354,6 +1354,9 @@ struct GenerateKeySheet: View {
     }
 
     private var keyTypeDescription: String {
+        if selectedKeyType == .mldsa44Ed25519 {
+            return "Post-quantum login key for servers that accept ssh-mldsa44-ed25519, including OpenSSH 10.6 and later."
+        }
         if selectedKeyType == .secureEnclaveECDSA, !SSHKeyGenerator.isAvailable(selectedKeyType) {
             return CredentialICloudSyncSettings.isEnabledForCurrentDevice()
                 ? "Secure Enclave is not available on this device. iCloud Ed25519 remains available."
@@ -1369,11 +1372,11 @@ struct GenerateKeySheet: View {
         switch selectedKeyType {
         case .secureEnclaveECDSA:
             return "A new ECDSA key pair will be generated in Secure Enclave. The private key is non-exportable and stays on this device."
-        case .ed25519:
+        case .ed25519, .mldsa44Ed25519:
             if CredentialICloudSyncSettings.isEnabledForCurrentDevice() {
-                return "A new Ed25519 key pair will be generated. The private key is stored in iCloud Keychain and can sync to your Apple devices."
+                return "The private key is stored in iCloud Keychain and can sync to your Apple devices."
             }
-            return "A new Ed25519 key pair will be generated. The private key is stored in Keychain on this device."
+            return "The private key is stored in Keychain on this device."
         }
     }
 

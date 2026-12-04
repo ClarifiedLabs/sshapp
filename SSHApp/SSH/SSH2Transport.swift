@@ -575,6 +575,11 @@ final class SSH2Transport: @unchecked Sendable {
         }
     }
 
+    static let keyExchangePreferences = "mlkem768x25519-sha256,curve25519-sha256,curve25519-sha256@libssh.org,"
+        + "ecdh-sha2-nistp256,ecdh-sha2-nistp384,ecdh-sha2-nistp521,"
+        + "diffie-hellman-group-exchange-sha256,diffie-hellman-group16-sha512,"
+        + "diffie-hellman-group18-sha512,diffie-hellman-group14-sha256"
+
     /// Restrict the SSH transport to modern algorithms so a legacy or hostile
     /// server cannot negotiate weak crypto (ssh-dss, aes-cbc, 3des, hmac-sha1,
     /// hmac-md5, diffie-hellman-group1-sha1) and so the client stops offering
@@ -583,10 +588,6 @@ final class SSH2Transport: @unchecked Sendable {
     /// if a preference can't be set libssh2 keeps its defaults, so this never
     /// blocks connecting.
     private func applyAlgorithmPreferences(session: OpaquePointer) {
-        let kex = "curve25519-sha256,curve25519-sha256@libssh.org,"
-            + "ecdh-sha2-nistp256,ecdh-sha2-nistp384,ecdh-sha2-nistp521,"
-            + "diffie-hellman-group-exchange-sha256,diffie-hellman-group16-sha512,"
-            + "diffie-hellman-group18-sha512,diffie-hellman-group14-sha256"
         let hostKey = "ssh-ed25519,ecdsa-sha2-nistp256,ecdsa-sha2-nistp384,"
             + "ecdsa-sha2-nistp521,rsa-sha2-512,rsa-sha2-256"
         let cipher = "chacha20-poly1305@openssh.com,aes256-gcm@openssh.com,"
@@ -595,7 +596,7 @@ final class SSH2Transport: @unchecked Sendable {
             + "hmac-sha2-256,hmac-sha2-512"
 
         let preferences: [(method: Int32, label: String, prefs: String)] = [
-            (LIBSSH2_METHOD_KEX, "key exchange", kex),
+            (LIBSSH2_METHOD_KEX, "key exchange", Self.keyExchangePreferences),
             (LIBSSH2_METHOD_HOSTKEY, "host key", hostKey),
             (LIBSSH2_METHOD_CRYPT_CS, "client-to-server cipher", cipher),
             (LIBSSH2_METHOD_CRYPT_SC, "server-to-client cipher", cipher),

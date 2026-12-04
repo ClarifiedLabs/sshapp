@@ -6,7 +6,7 @@ import Security
 
 /// Service for securely storing SSH keys and connection passwords in the iOS Keychain.
 ///
-/// When credential iCloud sync is enabled, Ed25519 private keys and remembered
+/// When credential iCloud sync is enabled, software private keys and remembered
 /// passwords are stored as synchronizable (`kSecAttrSynchronizable`)
 /// `WhenUnlocked` items. The App Lock verifier follows Connections & Settings
 /// sync independently. Otherwise items use `WhenUnlockedThisDeviceOnly`.

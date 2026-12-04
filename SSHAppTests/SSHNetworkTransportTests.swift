@@ -1,8 +1,29 @@
 import XCTest
 import Network
+private import CSSH2
 @testable import SSHApp
 
 final class SSHNetworkTransportTests: XCTestCase {
+    func testHybridKeyExchangePrecedesClassicalFallback() {
+        let methods = SSH2Transport.keyExchangePreferences.split(separator: ",")
+        XCTAssertEqual(Array(methods.prefix(2)), ["mlkem768x25519-sha256", "curve25519-sha256"])
+    }
+
+    /// libssh2 silently drops preference names it was not built with, so the
+    /// preference order alone cannot show that hybrid key exchange is offered.
+    func testLinkedLibssh2ImplementsHybridKeyExchange() throws {
+        let session = try XCTUnwrap(libssh2_session_init_ex(nil, nil, nil, nil))
+        defer { libssh2_session_free(session) }
+        var algorithms: UnsafeMutablePointer<UnsafePointer<CChar>?>?
+        let count = libssh2_session_supported_algs(session, LIBSSH2_METHOD_KEX, &algorithms)
+        defer { if let algorithms { libssh2_free(session, algorithms) } }
+
+        let supported = (0..<Int(max(count, 0))).compactMap { index in
+            algorithms?[index].map { String(cString: $0) }
+        }
+        XCTAssertTrue(supported.contains("mlkem768x25519-sha256"), "libssh2 key exchanges: \(supported)")
+    }
+
     #if VT_TEST_HOOKS
     func testReceiveBufferBackpressurePreservesBytesAndEOF() async throws {
         // Several buffer fills, with nonuniform bytes to detect loss/reordering.

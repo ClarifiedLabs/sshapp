@@ -326,12 +326,12 @@ def main() -> None:
         '-library "$BUILD_DIR/openssl-iphonesimulator-arm64/lib/libcrypto.a"',
         '-library "$BUILD_DIR/openssl-iphonesimulator-arm64/lib/libssl.a"',
         '-library "$BUILD_DIR/libssh2-iphonesimulator-arm64/lib/libssh2.a"',
+        '-headers "$BUILD_DIR/openssl-iphoneos-arm64/include"',
+        '-headers "$BUILD_DIR/openssl-iphonesimulator-arm64/include"',
     ):
         require_contains(script, expected, context)
 
     for forbidden in (
-        '-headers "$BUILD_DIR/openssl-iphoneos-arm64/include"',
-        '-headers "$BUILD_DIR/openssl-iphonesimulator-arm64/include"',
         '-headers "$BUILD_DIR/libssh2-iphoneos-arm64/include"',
         '-headers "$BUILD_DIR/libssh2-iphonesimulator-arm64/include"',
         "Namespacing libssh2 headers",

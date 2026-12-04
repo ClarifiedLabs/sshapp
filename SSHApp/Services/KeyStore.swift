@@ -13,13 +13,41 @@ enum SSHKeyMetadataStorage {
     ) -> SSHKey.KeyType? {
         var storedKeys = loadKeys(from: localDefaults.data(forKey: localKeysKey))
         if CredentialICloudSyncSettings.isEnabledForCurrentDevice(defaults: localDefaults) {
-            storedKeys += loadKeys(from: ubiquitous.data(forKey: syncedKeysKey))
+            storedKeys += loadSyncedKeys(from: ubiquitous, baseKey: syncedKeysKey)
         }
 
         for key in storedKeys where key.id == id {
             return key.keyType
         }
         return nil
+    }
+
+    static var syncedKeyTypes: [SSHKey.KeyType] {
+        SSHKey.KeyType.allCases.filter(\.canSyncWithICloud)
+    }
+
+    /// Ubiquitous-store key holding the synced metadata for one key type.
+    ///
+    /// Every build decodes a stored value all-or-nothing and rewrites it
+    /// wholesale, so a value may only hold key types that every build reading
+    /// it can decode. Ed25519 keeps the original key, which v0.1.7 and earlier
+    /// read; each later type gets its own value that those builds never touch.
+    /// `NSUbiquitousKeyValueStore` limits keys to 64 UTF-8 bytes.
+    static func syncedKeysKey(for keyType: SSHKey.KeyType, baseKey: String = canonicalSyncedKeysKey) -> String {
+        keyType == .ed25519 ? baseKey : "\(baseKey).\(keyType.rawValue)"
+    }
+
+    static func loadSyncedKeys(from ubiquitous: NSUbiquitousKeyValueStore, baseKey: String) -> [SSHKey] {
+        syncedKeyTypes
+            .flatMap { loadKeys(from: ubiquitous.data(forKey: syncedKeysKey(for: $0, baseKey: baseKey))) }
+            .sorted { $0.createdAt < $1.createdAt }
+    }
+
+    static func saveSyncedKeys(_ keys: [SSHKey], to ubiquitous: NSUbiquitousKeyValueStore, baseKey: String) {
+        for keyType in syncedKeyTypes {
+            guard let data = try? JSONEncoder().encode(keys.filter { $0.keyType == keyType }) else { continue }
+            ubiquitous.set(data, forKey: syncedKeysKey(for: keyType, baseKey: baseKey))
+        }
     }
 
     private static func loadKeys(from data: Data?) -> [SSHKey] {
@@ -34,7 +62,7 @@ enum SSHKeyMetadataStorage {
 /// Service for managing SSH key metadata.
 ///
 /// Private-key material lives in `KeychainService`. When credential iCloud
-/// sync is enabled, Ed25519 metadata is stored in
+/// sync is enabled, software key metadata is stored in
 /// `NSUbiquitousKeyValueStore`; otherwise metadata stays in local defaults.
 /// Secure Enclave metadata is always local because the backing key is
 /// device-local and non-exportable.
@@ -55,7 +83,7 @@ final class KeyStore {
         }
     }
 
-    /// Current ubiquitous-store key for key metadata.
+    /// Base ubiquitous-store key for key metadata; see `SSHKeyMetadataStorage.syncedKeysKey`.
     private let keysKey: String
     private let localKeysKey: String
 
@@ -129,11 +157,7 @@ final class KeyStore {
     }
 
     private func loadSyncedKeys() -> [SSHKey] {
-        guard let data = ubiquitous.data(forKey: keysKey),
-              let savedKeys = try? JSONDecoder().decode([SSHKey].self, from: data) else {
-            return []
-        }
-        return savedKeys
+        SSHKeyMetadataStorage.loadSyncedKeys(from: ubiquitous, baseKey: keysKey)
     }
 
     private func loadLocalKeys() -> [SSHKey] {
@@ -145,8 +169,7 @@ final class KeyStore {
     }
 
     private func saveSyncedKeys(_ keys: [SSHKey]) {
-        guard let data = try? JSONEncoder().encode(keys) else { return }
-        ubiquitous.set(data, forKey: keysKey)
+        SSHKeyMetadataStorage.saveSyncedKeys(keys, to: ubiquitous, baseKey: keysKey)
         ubiquitous.synchronize()
     }
 
@@ -197,20 +220,26 @@ final class KeyStore {
     // MARK: - Key Operations
 
     /// Generate and store a new SSH key.
-    func generateKey(name: String, keyType: SSHKey.KeyType = .ed25519) throws -> SSHKey {
+    func generateKey(name: String, keyType: SSHKey.KeyType = SSHKeyGenerator.defaultKeyType) throws -> SSHKey {
         let sshKey: SSHKey
         let privateKeyData: Data
 
         switch keyType {
         case .ed25519:
             (sshKey, privateKeyData) = try SSHKeyGenerator.generateEd25519Key(name: name)
+        case .mldsa44Ed25519:
+            (sshKey, privateKeyData) = try SSHKeyGenerator.generateMLDSA44Ed25519Key(name: name)
+        case .secureEnclaveECDSA:
+            (sshKey, privateKeyData) = try SSHKeyGenerator.generateSecureEnclaveECDSAKey(name: name)
+        }
+
+        if keyType.canSyncWithICloud {
             try KeychainService.savePrivateKey(
                 privateKeyData,
                 forKeyId: sshKey.id,
                 synchronizable: isCredentialSyncEnabled
             )
-        case .secureEnclaveECDSA:
-            (sshKey, privateKeyData) = try SSHKeyGenerator.generateSecureEnclaveECDSAKey(name: name)
+        } else {
             try KeychainService.saveDevicePrivateKey(privateKeyData, forKeyId: sshKey.id)
         }
 

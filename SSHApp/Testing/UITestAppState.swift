@@ -134,8 +134,7 @@ enum UITestAppState {
         let defaults = UserDefaults.standard
         let ubiquitous = NSUbiquitousKeyValueStore.default
 
-        for key in [
-            "dev.sshapp.sshapp.sshKeys",
+        for key in SSHKeyMetadataStorage.syncedKeyTypes.map({ SSHKeyMetadataStorage.syncedKeysKey(for: $0) }) + [
             AppSettingsKey.showKeyboardBar,
             AppSettingsKey.keepScreenAwake,
             AppSettingsKey.appearanceMode,

@@ -54,6 +54,9 @@ elif tool == "xcodebuild":
             shutil.copy2(source, destination / label / source.name)
             entry = dict(LibraryIdentifier=label, LibraryPath=source.name,
                          SupportedArchitectures=["arm64"], SupportedPlatform="ios")
+            if args[index + 2] == "-headers":
+                shutil.copytree(args[index + 3], destination / label / "Headers")
+                entry["HeadersPath"] = "Headers"
             if simulator:
                 entry["SupportedPlatformVariant"] = "simulator"
             slices.append(entry)
@@ -68,6 +71,9 @@ elif tool == "make":
     if "install_sw" in args:
         destination = Path(Path(".fixture-prefix").read_text()) / "lib"
         destination.mkdir(parents=True)
+        headers = destination.parent / "include/openssl"
+        headers.mkdir(parents=True)
+        (headers / "evp.h").write_text("/* fixture */")
         for name in ("libcrypto", "libssl"):
             (destination / (name + ".a")).write_bytes((name + str(destination)).encode())
 elif tool == "cmake":
@@ -153,6 +159,8 @@ done
             framework = self.framework(name)
             manifest = json.loads((framework / "SSHAppNative.provenance.json").read_text())
             expected = {"Info.plist", f"ios-arm64/{name}.a", f"ios-arm64-simulator/{name}.a"}
+            if name == "libcrypto":
+                expected.update(f"{s}/Headers/openssl/evp.h" for s in ("ios-arm64", "ios-arm64-simulator"))
             self.assertEqual(set(manifest["packaged_files"]), expected)
             for path, digest in manifest["packaged_files"].items():
                 self.assertEqual(hashlib.sha256((framework / path).read_bytes()).hexdigest(), digest)
