@@ -225,6 +225,8 @@ final class KeyStore {
         let privateKeyData: Data
 
         switch keyType {
+        case .ecdsaP384:
+            (sshKey, privateKeyData) = SSHKeyGenerator.generateECDSAP384Key(name: name)
         case .ed25519:
             (sshKey, privateKeyData) = try SSHKeyGenerator.generateEd25519Key(name: name)
         case .mldsa44Ed25519:

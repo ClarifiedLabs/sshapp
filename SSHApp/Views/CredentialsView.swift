@@ -1354,6 +1354,9 @@ struct GenerateKeySheet: View {
     }
 
     private var keyTypeDescription: String {
+        if selectedKeyType == .ecdsaP384 {
+            return "384-bit ECDSA login key for servers that accept ecdsa-sha2-nistp384."
+        }
         if selectedKeyType == .mldsa44Ed25519 {
             return "Post-quantum login key for servers that accept ssh-mldsa44-ed25519, including OpenSSH 10.6 and later."
         }
@@ -1372,7 +1375,7 @@ struct GenerateKeySheet: View {
         switch selectedKeyType {
         case .secureEnclaveECDSA:
             return "A new ECDSA key pair will be generated in Secure Enclave. The private key is non-exportable and stays on this device."
-        case .ed25519, .mldsa44Ed25519:
+        case .ecdsaP384, .ed25519, .mldsa44Ed25519:
             if CredentialICloudSyncSettings.isEnabledForCurrentDevice() {
                 return "The private key is stored in iCloud Keychain and can sync to your Apple devices."
             }

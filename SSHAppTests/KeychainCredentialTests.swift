@@ -1117,7 +1117,7 @@ final class KeychainCredentialTests: XCTestCase {
 
     func testECDSAP256PublicKeyBlobUsesOpenSSHShape() throws {
         let publicKey = Data([0x04]) + Data(repeating: 0x01, count: 32) + Data(repeating: 0x02, count: 32)
-        let blob = SSHKeyGenerator.makeECDSAP256PublicKeyBlob(x963Representation: publicKey)
+        let blob = SSHKeyGenerator.makeECDSAPublicKeyBlob(curve: "nistp256", x963Representation: publicKey)
 
         var offset = 0
         let keyType = try readSSHString(blob, offset: &offset)
@@ -1205,10 +1205,42 @@ final class KeychainCredentialTests: XCTestCase {
         XCTAssertTrue(privateKey.publicKey.isValidSignature(signature, for: payload))
     }
 
-    func testCompositeKeyIsFirstAndSelectedForGeneration() {
-        XCTAssertEqual(SSHKey.KeyType.allCases.first, .mldsa44Ed25519)
-        XCTAssertEqual(SSHKeyGenerator.defaultKeyType, .mldsa44Ed25519)
-        XCTAssertTrue(SSHKeyGenerator.isAvailable(.mldsa44Ed25519))
+    @MainActor
+    func testDefaultLoginKeySignsWithECDSAP384() throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = KeyStore(ubiquitous: .default, keysKey: suite, localDefaults: defaults)
+        let key = try store.generateKey(name: "p384-test")
+        defer { try? store.deleteKey(key) }
+        store.loadKeys()
+        let saved = try XCTUnwrap(store.key(withId: key.id))
+        XCTAssertEqual(saved.keyType, .ecdsaP384)
+        XCTAssertEqual(SSHKey.KeyType.allCases.first, saved.keyType)
+        XCTAssertTrue(saved.publicKey.hasPrefix("ecdsa-sha2-nistp384 "))
+        let blob = try SSHKeyGenerator.publicKeyBlob(fromOpenSSHPublicKey: saved.publicKey)
+        var offset = 0
+        XCTAssertEqual(try readSSHString(blob, offset: &offset), Data("ecdsa-sha2-nistp384".utf8))
+        XCTAssertEqual(try readSSHString(blob, offset: &offset), Data("nistp384".utf8))
+        let publicKey = try P384.Signing.PublicKey(x963Representation: readSSHString(blob, offset: &offset))
+        XCTAssertEqual(offset, blob.count)
+
+        let challenge = Data("userauth challenge".utf8)
+        let signature = try SSHKeyGenerator.signSSHPayload(keyType: saved.keyType,
+                                                           privateKeyData: store.getPrivateKey(for: saved),
+                                                           payload: challenge)
+        offset = 0
+        var raw = Data()
+        for _ in 0..<2 {
+            let component = try readSSHString(signature, offset: &offset)
+            let magnitude = component.drop(while: { $0 == 0 })
+            XCTAssertLessThanOrEqual(magnitude.count, 48)
+            raw.append(Data(repeating: 0, count: max(0, 48 - magnitude.count)))
+            raw.append(contentsOf: magnitude)
+        }
+        XCTAssertEqual(offset, signature.count)
+        let decoded = try P384.Signing.ECDSASignature(rawRepresentation: raw)
+        XCTAssertTrue(publicKey.isValidSignature(decoded, for: SHA384.hash(data: challenge)))
     }
 
     @MainActor

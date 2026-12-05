@@ -178,7 +178,7 @@ struct ICloudSyncView: View {
         }
 
         if isCredentialSyncEnabled {
-            return "Credential-protection settings, Ed25519 and ML-DSA-44 + Ed25519 keys, and saved passwords sync to your other devices. Secure Enclave keys stay on this device."
+            return "Credential-protection settings, saved passwords, and software keys (ECDSA P-384, Ed25519, and ML-DSA-44 + Ed25519) sync to your other devices. Secure Enclave keys stay on this device."
         }
 
         if isCredentialSyncConfigured {
