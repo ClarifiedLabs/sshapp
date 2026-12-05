@@ -8,13 +8,13 @@ final class ModalToolbarTests: XCTestCase {
 
         for label in [
             "Label(\"Cancel\", systemImage: \"xmark\")",
-            "Label(\"Save\", systemImage: \"square.and.arrow.down\")",
+            "Label(\"Save\", systemImage: \"checkmark\")",
             "Label(\"Connect\", systemImage: \"arrow.right.circle\")"
         ] {
             XCTAssertTrue(connection.contains(label), "Missing \(label)")
         }
-        XCTAssertTrue(connection.contains("ToolbarItem(placement: .cancellationAction)"))
-        XCTAssertTrue(connection.contains("ToolbarItemGroup(placement: .confirmationAction)"))
+        XCTAssertTrue(connection.contains("AdaptiveSheetActions {"))
+        XCTAssertTrue(connection.contains("ViewThatFits(in: .horizontal)"))
         XCTAssertTrue(settings.contains("Label(\"Done\", systemImage: \"checkmark\")"))
         XCTAssertTrue(settings.contains("ToolbarItem(placement: .confirmationAction)"))
         XCTAssertTrue(settings.contains("settings.done"))
@@ -30,13 +30,12 @@ final class ModalToolbarTests: XCTestCase {
         XCTAssertTrue(install.contains("installSSHKey.dismiss"))
         XCTAssertTrue(install.contains("installSSHKey.install"))
         XCTAssertTrue(save.contains("Label(\"Not Now\", systemImage: \"xmark\")"))
-        XCTAssertTrue(save.contains("Label(\"Save\", systemImage: \"square.and.arrow.down\")"))
+        XCTAssertTrue(save.contains("Label(\"Save\", systemImage: \"checkmark\")"))
         XCTAssertTrue(save.contains("credentialSave.notNow"))
         XCTAssertTrue(save.contains("credentialSave.save"))
-        for source in [install, save] {
-            XCTAssertTrue(source.contains(".cancellationAction"))
-            XCTAssertTrue(source.contains(".confirmationAction"))
-        }
+        XCTAssertTrue(save.contains("AdaptiveSheetActions {"))
+        XCTAssertTrue(install.contains(".cancellationAction"))
+        XCTAssertTrue(install.contains(".confirmationAction"))
     }
 
     func testCredentialEditingAndGenerationToolbarsAreAdaptive() throws {

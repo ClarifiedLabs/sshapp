@@ -16,12 +16,12 @@ final class MainViewTests: XCTestCase {
             "ConnectionSheet must place primary actions in semantic confirmation toolbar placements"
         )
         XCTAssertTrue(
-            source.contains("Button(action: save)") && source.contains("Label(\"Save\", systemImage: \"square.and.arrow.down\")"),
-            "ConnectionSheet must expose a titled Save action with a vertical-bar symbol"
+            source.contains("Button(action: save)") && source.contains("Label(\"Save\", systemImage: \"checkmark\")"),
+            "ConnectionSheet must expose a titled Save action with a checkmark"
         )
         XCTAssertTrue(
             source.contains("Button(action: connect)") && source.contains("Label(\"Connect\", systemImage: \"arrow.right.circle\")"),
-            "ConnectionSheet must expose a titled Connect action with a vertical-bar symbol"
+            "ConnectionSheet must expose a titled Connect action with a checkmark"
         )
         XCTAssertFalse(
             source.contains("Save & Connect"),

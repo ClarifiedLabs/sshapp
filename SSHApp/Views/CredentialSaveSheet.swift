@@ -71,29 +71,26 @@ struct CredentialSaveSheet: View {
             }
             .navigationTitle("Save Credentials?")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(role: .cancel) {
-                        onResolve(.declined)
-                    } label: {
-                        Label("Not Now", systemImage: "xmark")
-                    }
-                    .accessibilityIdentifier("credentialSave.notNow")
+            .modifier(AdaptiveSheetActions {
+                Button(role: .cancel) {
+                    onResolve(.declined)
+                } label: {
+                    Label("Not Now", systemImage: "xmark")
                 }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button {
-                        onResolve(.saving(
-                            username: rows.showUsernameRow && saveUsername,
-                            password: passwordEnabled && savePassword
-                        ))
-                    } label: {
-                        Label("Save", systemImage: "square.and.arrow.down")
-                    }
-                    .fontWeight(.semibold)
-                    .disabled(!canSave)
-                    .accessibilityIdentifier("credentialSave.save")
+                .accessibilityIdentifier("credentialSave.notNow")
+            } primary: {
+                Button {
+                    onResolve(.saving(
+                        username: rows.showUsernameRow && saveUsername,
+                        password: passwordEnabled && savePassword
+                    ))
+                } label: {
+                    Label("Save", systemImage: "checkmark")
                 }
-            }
+                .fontWeight(.semibold)
+                .disabled(!canSave)
+                .accessibilityIdentifier("credentialSave.save")
+            })
         }
     }
 

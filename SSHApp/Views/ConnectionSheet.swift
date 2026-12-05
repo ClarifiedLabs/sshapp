@@ -132,31 +132,27 @@ struct ConnectionSheet: View {
             .themedListBackground(palette)
             .navigationTitle(editingConnection == nil ? "New Connection" : "Edit Connection")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(role: .cancel) {
-                        dismiss()
-                    } label: {
-                        Label("Cancel", systemImage: "xmark")
-                    }
-                    .accessibilityIdentifier("connection.cancel")
+            .modifier(AdaptiveSheetActions {
+                Button(role: .cancel) {
+                    dismiss()
+                } label: {
+                    Label("Cancel", systemImage: "xmark")
                 }
-
-                ToolbarItemGroup(placement: .confirmationAction) {
-                    Button(action: save) {
-                        Label("Save", systemImage: "square.and.arrow.down")
-                    }
-                    .disabled(!isFormValid)
-                    .accessibilityIdentifier("connection.save")
-
-                    Button(action: connect) {
-                        Label("Connect", systemImage: "arrow.right.circle")
-                    }
-                    .fontWeight(.semibold)
-                    .disabled(!isFormValid)
-                    .accessibilityIdentifier("connection.connect")
+                .accessibilityIdentifier("connection.cancel")
+            } primary: {
+                Button(action: save) {
+                    Label("Save", systemImage: "checkmark")
                 }
-            }
+                .disabled(!isFormValid)
+                .accessibilityIdentifier("connection.save")
+
+                Button(action: connect) {
+                    Label("Connect", systemImage: "arrow.right.circle")
+                }
+                .fontWeight(.semibold)
+                .disabled(!isFormValid)
+                .accessibilityIdentifier("connection.connect")
+            })
             .alert("Delete Connection?", isPresented: $isConfirmingDelete, presenting: editingConnection) { connection in
                 Button("Delete", role: .destructive) {
                     deleteEditingConnection(connection)
@@ -379,4 +375,54 @@ enum TmuxOverride: String, CaseIterable, Identifiable {
         keyStore: KeyStore(),
         onConnect: { _ in }
     )
+}
+
+/// Measures all actions together so a sheet always uses one label style.
+struct AdaptiveSheetActions<Cancel: View, Primary: View>: ViewModifier {
+    @Environment(\.usesVerticalSheetToolbar) private var usesVerticalToolbar
+    @ViewBuilder let cancel: () -> Cancel
+    @ViewBuilder let primary: () -> Primary
+
+    func body(content: Content) -> some View {
+        content
+            .toolbar {
+                if usesVerticalToolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        cancel().labelStyle(.iconOnly)
+                    }
+                    ToolbarItemGroup(placement: .confirmationAction) {
+                        primary().labelStyle(.iconOnly)
+                    }
+                }
+            }
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if !usesVerticalToolbar {
+                    ViewThatFits(in: .horizontal) {
+                        actionRow.labelStyle(.titleOnly)
+                        actionRow.labelStyle(.iconOnly)
+                    }
+                    .buttonStyle(.bordered)
+                    .padding(.horizontal)
+                    .padding(.vertical, 4)
+                    .background(.bar)
+                }
+            }
+    }
+
+    private var actionRow: some View {
+        HStack(spacing: 12) {
+            cancel()
+            Spacer(minLength: 8)
+            primary()
+        }
+    }
+}
+
+private extension EnvironmentValues {
+    var usesVerticalSheetToolbar: Bool {
+        if #available(iOS 27.1, *) {
+            return toolbarVerticalEdge != nil
+        }
+        return false
+    }
 }
